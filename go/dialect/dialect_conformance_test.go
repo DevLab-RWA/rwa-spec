@@ -271,10 +271,9 @@ func jsonObjectOfSize(n int) []byte {
 	return []byte("{" + strings.Join(pairs, ",") + "}")
 }
 
-// jsonNestedArray puts the innermost array at depth n, root=0, using n+1 bracket pairs
-// (canon.ParseWithLimits)
+// jsonNestedArray returns n nested arrays, the innermost empty
 func jsonNestedArray(n int) []byte {
-	return []byte(strings.Repeat("[", n+1) + strings.Repeat("]", n+1))
+	return []byte(strings.Repeat("[", n) + strings.Repeat("]", n))
 }
 
 // jsonBytesOfLength returns one JSON string totaling n bytes including quotes; requires

@@ -5,7 +5,6 @@ package dialect
 import (
 	"encoding/json"
 	"fmt"
-	"math/big"
 	"regexp"
 	"sort"
 	"strconv"
@@ -13,6 +12,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/devlab-rwa/rwa-spec/go/canon"
+	"github.com/devlab-rwa/rwa-spec/internal/textsafe"
 )
 
 // allowedKeywords lists the dialect's permitted schema-node keys; opaque data values
@@ -74,10 +74,10 @@ type Schema struct {
 	minLength            *int
 	maxLength            *int
 	pattern              *regexp.Regexp
-	minimum              *big.Rat
-	maximum              *big.Rat
-	exclusiveMinimum     *big.Rat
-	exclusiveMaximum     *big.Rat
+	minimum              *decimal
+	maximum              *decimal
+	exclusiveMinimum     *decimal
+	exclusiveMaximum     *decimal
 	minItems             *int
 	maxItems             *int
 	uniqueItems          bool
@@ -152,7 +152,7 @@ func (c *compiler) compile(v canon.Value, path string, depth int) (*Schema, erro
 			return nil, fmt.Errorf("jsonschema: %s: %w", path, err)
 		}
 		c.visiting[ref] = true
-		sub, err := c.compile(target, path+"->"+ref, depth+1)
+		sub, err := c.compile(target, path+"->"+textsafe.SanitizeForTerminal(ref), depth+1)
 		delete(c.visiting, ref)
 		return sub, err
 	}
@@ -206,7 +206,7 @@ func (c *compiler) compile(v canon.Value, path string, depth int) (*Schema, erro
 		}
 		for _, k := range defsObj.Keys() {
 			dv, _ := defsObj.Get(k)
-			if _, err := c.compile(dv, path+".$defs."+k, depth+1); err != nil {
+			if _, err := c.compile(dv, path+".$defs."+textsafe.SanitizeForTerminal(k), depth+1); err != nil {
 				return nil, err
 			}
 		}
@@ -220,7 +220,7 @@ func (c *compiler) compile(v canon.Value, path string, depth int) (*Schema, erro
 		s.properties = make(map[string]*Schema, pobj.Len())
 		for _, k := range pobj.Keys() {
 			pv, _ := pobj.Get(k)
-			sub, err := c.compile(pv, path+".properties."+k, depth+1)
+			sub, err := c.compile(pv, path+".properties."+textsafe.SanitizeForTerminal(k), depth+1)
 			if err != nil {
 				return nil, err
 			}
@@ -279,7 +279,7 @@ func (c *compiler) compile(v canon.Value, path string, depth int) (*Schema, erro
 		}
 		s.enumKeys = make(map[string]bool, len(arr))
 		for _, e := range arr {
-			k, err := valueKey(e, schemaRat)
+			k, err := valueKey(e, schemaNumber)
 			if err != nil {
 				return nil, fmt.Errorf("jsonschema: %s.enum: %w", path, err)
 			}
@@ -288,7 +288,7 @@ func (c *compiler) compile(v canon.Value, path string, depth int) (*Schema, erro
 	}
 
 	if cv, present := obj.Get("const"); present {
-		k, err := valueKey(cv, schemaRat)
+		k, err := valueKey(cv, schemaNumber)
 		if err != nil {
 			return nil, fmt.Errorf("jsonschema: %s.const: %w", path, err)
 		}
@@ -317,7 +317,7 @@ func (c *compiler) compile(v canon.Value, path string, depth int) (*Schema, erro
 		}
 		re, err := regexp.Compile(str)
 		if err != nil {
-			return nil, fmt.Errorf("jsonschema: %s.pattern: invalid regexp: %w", path, err)
+			return nil, fmt.Errorf("jsonschema: %s.pattern: invalid regexp: %s", path, textsafe.SanitizeForTerminal(err.Error()))
 		}
 		s.pattern = re
 	}
@@ -390,16 +390,16 @@ func requireNonNegInt(v canon.Value, path, kw string) (int, error) {
 	return n, nil
 }
 
-func requireNumber(v canon.Value, path, kw string) (*big.Rat, error) {
+func requireNumber(v canon.Value, path, kw string) (*decimal, error) {
 	num, ok := v.(json.Number)
 	if !ok {
 		return nil, fmt.Errorf("jsonschema: %s.%s: must be a number", path, kw)
 	}
-	r, err := schemaRat(num)
+	d, err := schemaNumber(num)
 	if err != nil {
 		return nil, fmt.Errorf("jsonschema: %s.%s: %w", path, kw, err)
 	}
-	return r, nil
+	return &d, nil
 }
 
 // checkAnnotationTypes applies the value types of the Draft 2020-12 meta-data and core
@@ -427,59 +427,33 @@ func checkAnnotationTypes(obj *canon.Object, path string) error {
 	return nil
 }
 
-// schemaRat returns the exact value of a number written in the schema, such as a bound
-// or an enum member. A literal outside the float64 range is refused.
-func schemaRat(n json.Number) (*big.Rat, error) {
-	if _, err := strconv.ParseFloat(string(n), 64); err != nil {
-		return nil, fmt.Errorf("number %q is outside the float64 range", string(n))
-	}
-	r, ok := new(big.Rat).SetString(string(n))
-	if !ok {
-		return nil, fmt.Errorf("invalid number %q", string(n))
-	}
-	return r, nil
-}
-
-// instanceRat returns the exact decimal of the number rounded to float64
-func instanceRat(n json.Number) (*big.Rat, error) {
-	f, err := strconv.ParseFloat(string(n), 64)
-	if err != nil {
-		return nil, fmt.Errorf("number %q is outside the float64 range", string(n))
-	}
-	r, ok := new(big.Rat).SetString(strconv.FormatFloat(f, 'g', -1, 64))
-	if !ok {
-		return nil, fmt.Errorf("invalid number %q", string(n))
-	}
-	return r, nil
-}
-
 // valueKey gives equal keys exactly for values the dialect treats as equal
-func valueKey(v canon.Value, rat func(json.Number) (*big.Rat, error)) (string, error) {
+func valueKey(v canon.Value, number func(json.Number) (decimal, error)) (string, error) {
 	var b strings.Builder
-	if err := writeKey(&b, v, rat); err != nil {
+	if err := writeKey(&b, v, number); err != nil {
 		return "", err
 	}
 	return b.String(), nil
 }
 
-func writeKey(b *strings.Builder, v canon.Value, rat func(json.Number) (*big.Rat, error)) error {
+func writeKey(b *strings.Builder, v canon.Value, number func(json.Number) (decimal, error)) error {
 	switch t := v.(type) {
 	case nil:
 		b.WriteString("z")
 	case bool:
 		b.WriteString(strconv.FormatBool(t)[:1])
 	case json.Number:
-		r, err := rat(t)
+		d, err := number(t)
 		if err != nil {
 			return err
 		}
-		b.WriteString("n" + r.RatString() + ";")
+		b.WriteString("n" + d.key() + ";")
 	case string:
 		fmt.Fprintf(b, "s%d:%s", len(t), t)
 	case []canon.Value:
 		b.WriteString("[")
 		for _, e := range t {
-			if err := writeKey(b, e, rat); err != nil {
+			if err := writeKey(b, e, number); err != nil {
 				return err
 			}
 		}
@@ -491,7 +465,7 @@ func writeKey(b *strings.Builder, v canon.Value, rat func(json.Number) (*big.Rat
 		for _, k := range keys {
 			fmt.Fprintf(b, "%d:%s", len(k), k)
 			e, _ := t.Get(k)
-			if err := writeKey(b, e, rat); err != nil {
+			if err := writeKey(b, e, number); err != nil {
 				return err
 			}
 		}
@@ -541,14 +515,14 @@ func (s *Schema) Validate(v canon.Value) error {
 }
 
 // typeOf names v's JSON type; num is v's value when v is a number
-func typeOf(v canon.Value, num *big.Rat) string {
+func typeOf(v canon.Value, num decimal) string {
 	switch v.(type) {
 	case nil:
 		return "null"
 	case bool:
 		return "boolean"
 	case json.Number:
-		if num.IsInt() {
+		if num.isInt() {
 			return "integer"
 		}
 		return "number"
@@ -564,13 +538,13 @@ func typeOf(v canon.Value, num *big.Rat) string {
 }
 
 func (s *Schema) validateAt(v canon.Value, path string) error {
-	var num *big.Rat
+	var num decimal
 	if n, ok := v.(json.Number); ok {
-		r, err := instanceRat(n)
+		d, err := instanceNumber(n)
 		if err != nil {
 			return fmt.Errorf("jsonschema: %s: %w", path, err)
 		}
-		num = r
+		num = d
 	}
 	if len(s.types) > 0 {
 		actual := typeOf(v, num)
@@ -587,7 +561,7 @@ func (s *Schema) validateAt(v canon.Value, path string) error {
 	}
 
 	if s.hasConst || s.enumKeys != nil {
-		key, err := valueKey(v, instanceRat)
+		key, err := valueKey(v, instanceNumber)
 		if err != nil {
 			return fmt.Errorf("jsonschema: %s: %w", path, err)
 		}
@@ -635,18 +609,18 @@ func (s *Schema) validateString(str string, path string) error {
 	return nil
 }
 
-func (s *Schema) validateNumber(lit json.Number, f *big.Rat, path string) error {
-	if s.minimum != nil && f.Cmp(s.minimum) < 0 {
-		return fmt.Errorf("jsonschema: %s: %s is less than minimum %s", path, lit.String(), s.minimum.RatString())
+func (s *Schema) validateNumber(lit json.Number, num decimal, path string) error {
+	if s.minimum != nil && num.cmp(*s.minimum) < 0 {
+		return fmt.Errorf("jsonschema: %s: %s is less than minimum %s", path, lit.String(), s.minimum.text)
 	}
-	if s.maximum != nil && f.Cmp(s.maximum) > 0 {
-		return fmt.Errorf("jsonschema: %s: %s exceeds maximum %s", path, lit.String(), s.maximum.RatString())
+	if s.maximum != nil && num.cmp(*s.maximum) > 0 {
+		return fmt.Errorf("jsonschema: %s: %s exceeds maximum %s", path, lit.String(), s.maximum.text)
 	}
-	if s.exclusiveMinimum != nil && f.Cmp(s.exclusiveMinimum) <= 0 {
-		return fmt.Errorf("jsonschema: %s: %s must be greater than exclusiveMinimum %s", path, lit.String(), s.exclusiveMinimum.RatString())
+	if s.exclusiveMinimum != nil && num.cmp(*s.exclusiveMinimum) <= 0 {
+		return fmt.Errorf("jsonschema: %s: %s must be greater than exclusiveMinimum %s", path, lit.String(), s.exclusiveMinimum.text)
 	}
-	if s.exclusiveMaximum != nil && f.Cmp(s.exclusiveMaximum) >= 0 {
-		return fmt.Errorf("jsonschema: %s: %s must be less than exclusiveMaximum %s", path, lit.String(), s.exclusiveMaximum.RatString())
+	if s.exclusiveMaximum != nil && num.cmp(*s.exclusiveMaximum) >= 0 {
+		return fmt.Errorf("jsonschema: %s: %s must be less than exclusiveMaximum %s", path, lit.String(), s.exclusiveMaximum.text)
 	}
 	return nil
 }
@@ -661,7 +635,7 @@ func (s *Schema) validateArray(arr []canon.Value, path string) error {
 	if s.uniqueItems {
 		seen := make(map[string]bool, len(arr))
 		for _, e := range arr {
-			key, err := valueKey(e, instanceRat)
+			key, err := valueKey(e, instanceNumber)
 			if err != nil {
 				return fmt.Errorf("jsonschema: %s: %w", path, err)
 			}
@@ -690,7 +664,7 @@ func (s *Schema) validateObject(obj *canon.Object, path string) error {
 	for _, k := range obj.Keys() {
 		v, _ := obj.Get(k)
 		if sub, ok := s.properties[k]; ok {
-			if err := sub.validateAt(v, path+"."+k); err != nil {
+			if err := sub.validateAt(v, path+"."+textsafe.SanitizeForTerminal(k)); err != nil {
 				return err
 			}
 			continue
@@ -699,7 +673,7 @@ func (s *Schema) validateObject(obj *canon.Object, path string) error {
 			return fmt.Errorf("jsonschema: %s: additional property %q is not allowed", path, k)
 		}
 		if s.additionalProperties != nil {
-			if err := s.additionalProperties.validateAt(v, path+"."+k); err != nil {
+			if err := s.additionalProperties.validateAt(v, path+"."+textsafe.SanitizeForTerminal(k)); err != nil {
 				return err
 			}
 		}

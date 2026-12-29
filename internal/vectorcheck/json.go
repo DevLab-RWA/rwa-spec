@@ -211,7 +211,7 @@ func limitInput(kind string, limit int) (canon.Limits, func(int) string, error) 
 		}, nil
 	case "depth":
 		return canon.Limits{MaxDepth: limit}, func(n int) string {
-			return strings.Repeat("[", n+1) + strings.Repeat("]", n+1)
+			return strings.Repeat("[", n) + strings.Repeat("]", n)
 		}, nil
 	}
 	return canon.Limits{}, nil, fmt.Errorf("unknown limit kind %q", kind)

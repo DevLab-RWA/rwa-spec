@@ -174,9 +174,6 @@ func hex4(input []byte, at int) (uint32, bool) {
 const hardMaxDepth = 512
 
 func (p *parser) parseValue(depth int) (Value, error) {
-	if depth > hardMaxDepth || (p.limit.MaxDepth > 0 && depth > p.limit.MaxDepth) {
-		return nil, errors.New("canonical: document exceeds max nesting depth")
-	}
 	tok, err := p.dec.Token()
 	if err != nil {
 		return nil, fmt.Errorf("canonical: %w", err)
@@ -187,6 +184,9 @@ func (p *parser) parseValue(depth int) (Value, error) {
 func (p *parser) parseTokenValue(tok json.Token, depth int) (Value, error) {
 	switch t := tok.(type) {
 	case json.Delim:
+		if depth >= hardMaxDepth || (p.limit.MaxDepth > 0 && depth >= p.limit.MaxDepth) {
+			return nil, errors.New("canonical: document exceeds max nesting depth")
+		}
 		switch t {
 		case '{':
 			return p.parseObject(depth)

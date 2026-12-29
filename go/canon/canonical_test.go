@@ -180,6 +180,15 @@ func TestParseWithLimits_MaxDepth(t *testing.T) {
 	}
 }
 
+// Every container counts, also an empty one
+func TestParseWithLimits_DepthCountsContainers(t *testing.T) {
+	for doc, ok := range map[string]bool{`[[]]`: true, `[[1]]`: true, `{"a":{}}`: true, `[[[]]]`: false, `[[{}]]`: false, `{"a":[[]]}`: false} {
+		if _, err := ParseWithLimits([]byte(doc), Limits{MaxDepth: 2}); (err == nil) != ok {
+			t.Errorf("%s: %v", doc, err)
+		}
+	}
+}
+
 func TestParseWithLimits_MaxStringLen(t *testing.T) {
 	_, err := ParseWithLimits([]byte(`{"a":"toolong"}`), Limits{MaxStringLen: 3})
 	if err == nil {

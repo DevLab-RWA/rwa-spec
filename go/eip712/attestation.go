@@ -183,7 +183,7 @@ func RecordKey(recordID string) [32]byte {
 }
 
 // Recover recovers the signer of a 65-byte [R || S || V] signature over digest,
-// accepting V=27/28 or 0/1
+// accepting V=27/28 or 0/1. Unlike the contract, it also accepts a high S value.
 func Recover(digest common.Hash, sig []byte) (common.Address, error) {
 	if len(sig) != 65 {
 		return common.Address{}, fmt.Errorf("attestation: signature must be 65 bytes, got %d", len(sig))
@@ -192,6 +192,9 @@ func Recover(digest common.Hash, sig []byte) (common.Address, error) {
 	copy(normalized, sig)
 	if normalized[64] >= 27 {
 		normalized[64] -= 27
+	}
+	if normalized[64] > 1 {
+		return common.Address{}, fmt.Errorf("attestation: signature has V of %d, want 27, 28, 0 or 1", sig[64])
 	}
 	pub, err := crypto.SigToPub(digest.Bytes(), normalized)
 	if err != nil {
