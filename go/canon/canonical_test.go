@@ -189,6 +189,16 @@ func TestParseWithLimits_DepthCountsContainers(t *testing.T) {
 	}
 }
 
+// The hard ceiling applies when the caller sets no limit
+func TestParseWithLimits_HardDepthCeiling(t *testing.T) {
+	for n, ok := range map[int]bool{hardMaxDepth: true, hardMaxDepth + 1: false} {
+		doc := strings.Repeat("[", n) + strings.Repeat("]", n)
+		if _, err := ParseWithLimits([]byte(doc), Limits{}); (err == nil) != ok {
+			t.Errorf("%d containers: %v", n, err)
+		}
+	}
+}
+
 func TestParseWithLimits_MaxStringLen(t *testing.T) {
 	_, err := ParseWithLimits([]byte(`{"a":"toolong"}`), Limits{MaxStringLen: 3})
 	if err == nil {

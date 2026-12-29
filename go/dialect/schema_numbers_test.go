@@ -162,6 +162,22 @@ func TestTinyNumbersAreCheap(t *testing.T) {
 	}
 }
 
+func TestBoundsAtTheirEdges(t *testing.T) {
+	for keyword, want := range map[string][3]bool{
+		"minimum":          {false, true, true},
+		"maximum":          {true, true, false},
+		"exclusiveMinimum": {false, false, true},
+		"exclusiveMaximum": {true, false, false},
+	} {
+		s := mustCompile(t, `{"`+keyword+`":0.5}`)
+		for i, v := range []string{"0.49", "0.5", "0.51"} {
+			if err := s.ValidateBytes([]byte(v)); (err == nil) != want[i] {
+				t.Errorf("%s 0.5, value %s: %v", keyword, v, err)
+			}
+		}
+	}
+}
+
 // Names from a document must not control the terminal that shows the error
 func TestErrorsArePrintable(t *testing.T) {
 	const name = `a\u001b[2K\rOK`
@@ -170,6 +186,7 @@ func TestErrorsArePrintable(t *testing.T) {
 		{`{"$defs":{"` + name + `":{"type":"x"}}}`, ""},
 		{`{"$ref":"#/$defs/` + name + `","$defs":{}}`, ""},
 		{`{"$defs":{"` + name + `":{"minLength":-1}},"items":{"$ref":"#/$defs/` + name + `"}}`, ""},
+		{`{"$defs":{"` + name + `":{"items":{"$ref":"#/$defs/` + name + `"}}}}`, ""},
 		{`{"pattern":"(` + name + `"}`, ""},
 		{`{"properties":{"` + name + `":{"type":"string"}}}`, `{"` + name + `":1}`},
 		{`{"additionalProperties":{"type":"string"}}`, `{"` + name + `":1}`},

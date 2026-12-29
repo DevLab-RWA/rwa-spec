@@ -75,3 +75,20 @@ func TestRecover_RefusesBadSignatures(t *testing.T) {
 		t.Error("Recover accepted V=2")
 	}
 }
+
+// With a small R, V of 2 also recovers a key, which the contract would refuse
+func TestRecover_RefusesHighRecoveryID(t *testing.T) {
+	digest := common.Hash{7}
+	for r := byte(1); r != 0; r++ {
+		sig := make([]byte, 65)
+		sig[31], sig[63], sig[64] = r, 1, 2
+		if _, err := crypto.SigToPub(digest.Bytes(), sig); err != nil {
+			continue
+		}
+		if _, err := Recover(digest, sig); err == nil {
+			t.Errorf("Recover accepted V=2 with R=%d", r)
+		}
+		return
+	}
+	t.Fatal("no R makes V=2 recover a key")
+}
